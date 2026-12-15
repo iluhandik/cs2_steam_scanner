@@ -70,11 +70,11 @@ ensure_user_settings()
 
 scan_state: Dict[str, Any] = {
     "running": True,
-    "current_skin": "Ініціалізація...",
+    "current_skin": "Завантаження бази цін...",
     "scanned_count": 0,
     "catalog_offset": 0,
     "catalog_total": 0,
-    "bulk_prices_count": scanner.bulk_loaded_count,
+    "bulk_prices_count": 0,
     "last_error": None,
     "rate_limited_sec": 0,
 }
@@ -104,6 +104,10 @@ def _wait_if_rate_limited() -> bool:
 
 
 def background_scanner_loop() -> None:
+    scan_state["current_skin"] = "Завантаження бази цін і каталогу..."
+    scanner.initialize_databases()
+    scan_state["bulk_prices_count"] = scanner.bulk_loaded_count
+
     cat_state = load_json_file(CATALOG_STATE_FILE, {"bulk_idx": 0})
     bulk_idx = int(cat_state.get("bulk_idx", 0))
 

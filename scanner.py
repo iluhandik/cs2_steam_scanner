@@ -1,3 +1,4 @@
+import gc
 import json
 import os
 import re
@@ -171,6 +172,8 @@ class SteamScanner:
         self.proxies: List[str] = self._load_proxies()
         self.proxy_idx: int = 0
 
+    def initialize_databases(self) -> None:
+        """Called inside background thread so web server starts instantaneously."""
         self.load_or_refresh_bulk_prices()
         self.load_or_refresh_github_catalog()
 
@@ -233,7 +236,7 @@ class SteamScanner:
             resp = requests.get(
                 "https://prices.csgotrader.app/latest/prices_v6.json",
                 headers={"User-Agent": STEAM_HEADERS["User-Agent"], "Accept": "application/json"},
-                timeout=60,
+                timeout=45,
             )
             if resp.status_code == 200:
                 raw = resp.json()
@@ -242,6 +245,8 @@ class SteamScanner:
                     usd_val = _extract_usd_from_csgotrader(entry)
                     if usd_val is not None and usd_val > 0:
                         parsed[name] = round(usd_val, 4)
+                del raw
+                gc.collect()
                 if parsed:
                     self.bulk_prices_usd = parsed
                     self.bulk_loaded_count = len(parsed)
@@ -269,7 +274,7 @@ class SteamScanner:
         try:
             resp = requests.get(
                 "https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/en/skins.json",
-                timeout=30,
+                timeout=25,
             )
             if resp.status_code == 200:
                 items = resp.json()
@@ -281,6 +286,8 @@ class SteamScanner:
                     item_wears = [w.get("name") for w in (item.get("wears") or []) if w.get("name")]
                     for w in (item_wears or wears):
                         names.append(f"{base_name} ({w})")
+                del items
+                gc.collect()
                 if names:
                     self.github_skins_catalog = names
                     save_json_file(BULK_CATALOG_FILE, {"ts": now, "skins": names})
