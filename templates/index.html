@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CS2 Steam Market Scanner</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --card: #182028;
+      --border: #283442;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #f59e0b;
+      --green: #22c55e;
+      --blue: #38bdf8;
+      --purple: #a855f7;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 20px;
+    }
+    .container { max-width: 1200px; margin: 0 auto; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between;
+      align-items: center; gap: 12px; margin-bottom: 18px;
+      padding-bottom: 14px; border-bottom: 1px solid var(--border);
+    }
+    h1 { margin: 0; font-size: 22px; display: flex; align-items: center; gap: 10px; }
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; }
+    button {
+      background: #232d38; color: var(--text); border: 1px solid var(--border);
+      padding: 8px 14px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: 600;
+    }
+    button:hover { background: #2d3a48; }
+    button.primary { background: var(--accent); color: #111; border-color: var(--accent); }
+    button.danger { background: #3f1d22; border-color: #7f1d1d; color: #fca5a5; }
+    .status-bar {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+      padding: 12px 16px; margin-bottom: 18px;
+      display: flex; flex-wrap: wrap; gap: 18px; align-items: center; font-size: 13px;
+    }
+    .dot {
+      display: inline-block; width: 9px; height: 9px; border-radius: 50%;
+      margin-right: 6px; background: var(--green);
+    }
+    .dot.paused { background: var(--muted); }
+    .dot.warn { background: var(--red); }
+    .tabs { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+    .tab { padding: 7px 14px; border-radius: 999px; background: var(--card); border: 1px solid var(--border); }
+    .tab.active { background: var(--blue); color: #09131c; border-color: var(--blue); }
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 16px;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 16px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .card-top { display: flex; gap: 12px; align-items: center; }
+    .skin-img { width: 96px; height: 72px; object-fit: contain; background: #10161c; border-radius: 8px; padding: 4px; }
+    .skin-title { font-weight: 700; font-size: 14px; line-height: 1.3; }
+    .price-row { display: flex; align-items: baseline; gap: 8px; margin-top: 4px; }
+    .price-main { font-size: 18px; font-weight: 800; color: var(--green); }
+    .price-base { font-size: 12px; color: var(--muted); }
+    .badges { display: flex; flex-wrap: wrap; gap: 6px; }
+    .badge {
+      font-size: 11px; padding: 3px 8px; border-radius: 6px; font-weight: 600;
+      background: #222c36; color: var(--text);
+    }
+    .badge.underpriced { background: rgba(34,197,94,0.16); color: #4ade80; }
+    .badge.expensive_sticker { background: rgba(245,158,11,0.16); color: #fbbf24; }
+    .badge.craft { background: rgba(168,85,247,0.18); color: #c084fc; }
+    .stickers-list {
+      background: #12181f; border-radius: 8px; padding: 8px 10px;
+      display: flex; flex-direction: column; gap: 6px; font-size: 12px;
+    }
+    .sticker-item { display: flex; align-items: center; gap: 8px; }
+    .sticker-item img { width: 28px; height: 21px; object-fit: contain; }
+    .card-actions { display: flex; gap: 8px; margin-top: auto; padding-top: 6px; }
+    .btn-link {
+      flex: 1; text-align: center; text-decoration: none; padding: 8px;
+      border-radius: 8px; font-size: 12px; font-weight: 700;
+      background: #1d4ed8; color: #fff;
+    }
+    .btn-link.secondary { background: #26323f; color: var(--text); flex: 0 0 auto; padding: 8px 12px; }
+    .empty { text-align: center; padding: 48px 20px; color: var(--muted); grid-column: 1 / -1; }
+    dialog {
+      background: var(--card); color: var(--text); border: 1px solid var(--border);
+      border-radius: 12px; width: min(680px, 95vw); padding: 20px;
+    }
+    dialog::backdrop { background: rgba(0,0,0,0.7); }
+    .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 14px 0; }
+    .form-full { grid-column: 1 / -1; }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    input, select, textarea {
+      width: 100%; background: #0f1419; color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 13px;
+    }
+    textarea { min-height: 90px; font-family: monospace; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>🎯 CS2 Steam Market Scanner</h1>
+      <div class="controls">
+        <button id="toggleBtn" onclick="toggleScan()">⏸ Пауза</button>
+        <button onclick="resetPause()">🔄 Скинути паузу 429</button>
+        <button onclick="openSettings()">⚙ Налаштування</button>
+        <button class="danger" onclick="clearFindings()">🗑 Очистити</button>
+      </div>
+    </header>
+
+    <div class="status-bar">
+      <div><span id="statusDot" class="dot"></span><strong id="statusText">Сканування...</strong></div>
+      <div>Поточний скін: <strong id="currentSkin">—</strong></div>
+      <div>Каталог: <strong id="catalogProgress">—</strong></div>
+      <div>База цін: <strong id="bulkCount">—</strong></div>
+      <div>Перевірено: <strong id="scannedCount">0</strong></div>
+      <div>Знайдено: <strong id="findingsCount">0</strong></div>
+      <div id="errorText" style="color:#fca5a5;"></div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab active" onclick="setFilter('all', this)">Усі знахідки</button>
+      <button class="tab" onclick="setFilter('underpriced', this)">🔥 Нижче ринку</button>
+      <button class="tab" onclick="setFilter('expensive_sticker', this)">💎 Дорогі наліпки</button>
+      <button class="tab" onclick="setFilter('craft', this)">🎨 Крафти</button>
+    </div>
+
+    <div id="grid" class="grid">
+      <div class="empty">Сканер шукає цікаві скіни по всьому ТП Steam (включно з ширпом, по 100 лотів за скін). Знахідки з'являться тут автоматично...</div>
+    </div>
+  </div>
+
+  <dialog id="settingsDialog">
+    <h2 style="margin-top:0;">Налаштування сканера</h2>
+    <div class="form-grid">
+      <div>
+        <label>Режим пошуку</label>
+        <select id="cfgMode">
+          <option value="all_weapons">Усі скіни CS2 (каталог + ширп)</option>
+          <option value="recent_feed">Тільки живий фід нових лотів</option>
+          <option value="custom_list">Тільки мій список скінів</option>
+        </select>
+      </div>
+      <div>
+        <label>Живий фід нових лотів (/recent)</label>
+        <select id="cfgIncludeRecent">
+          <option value="true">Увімкнено (ловить ширп одразу)</option>
+          <option value="false">Вимкнено</option>
+        </select>
+      </div>
+      <div>
+        <label>Мін. ціна скіна (0 = без ліміту)</label>
+        <input id="cfgMinPrice" type="number" step="1" min="0" />
+      </div>
+      <div>
+        <label>Макс. ціна скіна (0 = без ліміту)</label>
+        <input id="cfgMaxPrice" type="number" step="10" min="0" />
+      </div>
+      <div>
+        <label>Валюта</label>
+        <select id="cfgCurrency">
+          <option value="18">UAH (₴)</option>
+          <option value="1">USD ($)</option>
+        </select>
+      </div>
+      <div>
+        <label>Пауза між запитами (сек)</label>
+        <input id="cfgInterval" type="number" step="0.5" min="4.0" />
+      </div>
+      <div>
+        <label>Мін. знижка від ринку (%)</label>
+        <input id="cfgDiscount" type="number" step="1" min="1" />
+      </div>
+      <div>
+        <label>Мін. сума всіх наліпок</label>
+        <input id="cfgStickerVal" type="number" step="50" min="0" />
+      </div>
+      <div>
+        <label>Мін. ціна 1 дорогої наліпки</label>
+        <input id="cfgSingleStickerVal" type="number" step="50" min="0" />
+      </div>
+      <div>
+        <label>Макс. переплата за наліпки (%)</label>
+        <input id="cfgOverpay" type="number" step="1" min="0" />
+      </div>
+      <div>
+        <label>Telegram-сповіщення</label>
+        <select id="cfgTgEnabled">
+          <option value="false">Вимкнено</option>
+          <option value="true">Увімкнено</option>
+        </select>
+      </div>
+      <div>
+        <label>Telegram Bot Token</label>
+        <input id="cfgTgToken" type="text" placeholder="123456:ABC..." />
+      </div>
+      <div class="form-full">
+        <label>Telegram Chat ID</label>
+        <input id="cfgTgChat" type="text" placeholder="987654321" />
+      </div>
+      <div class="form-full">
+        <label>Steam Cookie steamLoginSecure (необов'язково, зменшує 429)</label>
+        <input id="cfgSteamCookie" type="password" placeholder="Вставте значення cookie steamLoginSecure з браузера (за бажанням)" />
+      </div>
+      <div class="form-full">
+        <label>Ключові слова для наліпок (через кому)</label>
+        <input id="cfgKeywords" type="text" />
+      </div>
+      <div class="form-full">
+        <label>Мій список скінів (для режиму «Тільки мій список»)</label>
+        <textarea id="cfgSkins"></textarea>
+      </div>
+    </div>
+    <div style="display:flex; gap:8px; justify-content:flex-end;">
+      <button onclick="testTelegram()">📨 Тест Telegram</button>
+      <button onclick="document.getElementById('settingsDialog').close()">Скасувати</button>
+      <button class="primary" onclick="saveSettings()">💾 Зберегти</button>
+    </div>
+  </dialog>
+
+  <script>
+    let currentFilter = 'all';
+
+    function setFilter(tag, btn) {
+      currentFilter = tag;
+      document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      loadFindings();
+    }
+
+    async function loadStatus() {
+      const r = await fetch('/api/status');
+      const s = await r.json();
+      const dot = document.getElementById('statusDot');
+      const btn = document.getElementById('toggleBtn');
+      if (s.rate_limited_sec > 0) {
+        dot.className = 'dot warn';
+        document.getElementById('statusText').textContent = `Пауза Steam (${s.rate_limited_sec}с)`;
+      } else if (s.running) {
+        dot.className = 'dot';
+        document.getElementById('statusText').textContent = 'Активний';
+        btn.textContent = '⏸ Пауза';
+      } else {
+        dot.className = 'dot paused';
+        document.getElementById('statusText').textContent = 'На паузі';
+        btn.textContent = '▶ Запустити';
+      }
+      document.getElementById('currentSkin').textContent = s.current_skin;
+      document.getElementById('catalogProgress').textContent =
+        s.catalog_total > 0 ? `${s.catalog_offset} / ${s.catalog_total}` : '—';
+      document.getElementById('bulkCount').textContent =
+        s.bulk_prices_count > 0 ? `${s.bulk_prices_count} шт.` : 'Steam API';
+      document.getElementById('scannedCount').textContent = s.scanned_count;
+      document.getElementById('findingsCount').textContent = s.findings_count;
+      document.getElementById('errorText').textContent = s.last_error || '';
+    }
+
+    async function loadFindings() {
+      const r = await fetch(`/api/findings?tag=${currentFilter}`);
+      const data = await r.json();
+      const grid = document.getElementById('grid');
+      if (!data.findings.length) {
+        grid.innerHTML = '<div class="empty">Поки що знахідок за цим фільтром немає...</div>';
+        return;
+      }
+      grid.innerHTML = data.findings.map(item => {
+        const sym = item.currency_symbol || '₴';
+        const badges = (item.reasons || []).map((r, i) => {
+          const t = (item.tags && item.tags[i]) ? item.tags[i] : 'expensive_sticker';
+          return `<span class="badge ${t}">${r}</span>`;
+        }).join('');
+        const stickersHtml = (item.stickers && item.stickers.length) ? `
+          <div class="stickers-list">
+            ${item.stickers.map(st => `
+              <div class="sticker-item">
+                ${st.icon ? `<img src="${st.icon}" alt="">` : ''}
+                <span>${st.name}</span>
+                ${st.price ? `<strong style="margin-left:auto;color:#fbbf24;">~${st.price.toFixed(0)} ${sym}</strong>` : ''}
+              </div>
+            `).join('')}
+          </div>` : '';
+        return `
+          <div class="card">
+            <div class="card-top">
+              ${item.icon_url ? `<img class="skin-img" src="${item.icon_url}" alt="">` : ''}
+              <div>
+                <div class="skin-title">${item.skin_name}</div>
+                <div class="price-row">
+                  <span class="price-main">${item.price.toFixed(2)} ${sym}</span>
+                  <span class="price-base">ринок ~${item.base_price.toFixed(2)} ${sym}</span>
+                </div>
+              </div>
+            </div>
+            <div class="badges">${badges}</div>
+            ${stickersHtml}
+            <div class="card-actions">
+              <a class="btn-link" href="${item.market_url}" target="_blank">Відкрити в Steam</a>
+              ${item.inspect_link ? `<a class="btn-link secondary" href="${item.inspect_link}">Оглянути в грі</a>` : ''}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function toggleScan() {
+      await fetch('/api/toggle-scan', { method: 'POST' });
+      loadStatus();
+    }
+
+    async function resetPause() {
+      await fetch('/api/reset-pause', { method: 'POST' });
+      loadStatus();
+    }
+
+    async function clearFindings() {
+      await fetch('/api/clear-findings', { method: 'POST' });
+      loadFindings();
+      loadStatus();
+    }
+
+    async function openSettings() {
+      const r = await fetch('/api/config');
+      const c = await r.json();
+      document.getElementById('cfgMode').value = c.scan_mode || 'all_weapons';
+      document.getElementById('cfgIncludeRecent').value = String(c.include_recent_feed !== false);
+      document.getElementById('cfgMinPrice').value = c.min_skin_price || 0;
+      document.getElementById('cfgMaxPrice').value = c.max_skin_price || 0;
+      document.getElementById('cfgCurrency').value = String(c.currency || 18);
+      document.getElementById('cfgInterval').value = c.scan_interval_sec || 10;
+      document.getElementById('cfgDiscount').value = c.min_discount_pct || 15;
+      document.getElementById('cfgStickerVal').value = c.min_sticker_value || 250;
+      document.getElementById('cfgSingleStickerVal').value = c.min_single_sticker_value || 400;
+      document.getElementById('cfgOverpay').value = c.max_sticker_overpay_pct || 20;
+      document.getElementById('cfgTgEnabled').value = String(Boolean(c.telegram_enabled));
+      document.getElementById('cfgTgToken').value = c.telegram_bot_token || '';
+      document.getElementById('cfgTgChat').value = c.telegram_chat_id || '';
+      document.getElementById('cfgSteamCookie').value = c.steam_login_secure || '';
+      document.getElementById('cfgKeywords').value = (c.craft_keywords || []).join(', ');
+      document.getElementById('cfgSkins').value = (c.skins || []).join('\n');
+      document.getElementById('settingsDialog').showModal();
+    }
+
+    async function saveSettings() {
+      const cur = parseInt(document.getElementById('cfgCurrency').value, 10);
+      const payload = {
+        scan_mode: document.getElementById('cfgMode').value,
+        include_recent_feed: document.getElementById('cfgIncludeRecent').value === 'true',
+        min_skin_price: parseFloat(document.getElementById('cfgMinPrice').value) || 0,
+        max_skin_price: parseFloat(document.getElementById('cfgMaxPrice').value) || 0,
+        currency: cur,
+        country: cur === 18 ? 'UA' : 'US',
+        scan_interval_sec: parseFloat(document.getElementById('cfgInterval').value),
+        min_discount_pct: parseFloat(document.getElementById('cfgDiscount').value),
+        min_sticker_value: parseFloat(document.getElementById('cfgStickerVal').value),
+        min_single_sticker_value: parseFloat(document.getElementById('cfgSingleStickerVal').value),
+        max_sticker_overpay_pct: parseFloat(document.getElementById('cfgOverpay').value),
+        telegram_enabled: document.getElementById('cfgTgEnabled').value === 'true',
+        telegram_bot_token: document.getElementById('cfgTgToken').value.trim(),
+        telegram_chat_id: document.getElementById('cfgTgChat').value.trim(),
+        steam_login_secure: document.getElementById('cfgSteamCookie').value.trim(),
+        craft_keywords: document.getElementById('cfgKeywords').value.split(',').map(s => s.trim()).filter(Boolean),
+        skins: document.getElementById('cfgSkins').value.split('\n').map(s => s.trim()).filter(Boolean)
+      };
+      await fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      document.getElementById('settingsDialog').close();
+    }
+
+    async function testTelegram() {
+      await saveSettings();
+      const r = await fetch('/api/test-telegram', { method: 'POST' });
+      const res = await r.json();
+      alert(res.ok ? '✅ Тестове повідомлення надіслано!' : '❌ Помилка: ' + res.message);
+    }
+
+    loadStatus();
+    loadFindings();
+    setInterval(loadStatus, 2500);
+    setInterval(loadFindings, 5000);
+  </script>
+</body>
+</html>
