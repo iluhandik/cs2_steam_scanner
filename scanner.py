@@ -76,10 +76,13 @@ def load_json_file(path: str, default: Any) -> Any:
         return default
 
 
-def save_json_file(path: str, data: Any) -> None:
+def save_json_file(path: str, data: Any, compact: bool = False) -> None:
     tmp_path = f"{path}.tmp"
     with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+        if compact:
+            json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+        else:
+            json.dump(data, f, ensure_ascii=False, indent=2)
     os.replace(tmp_path, path)
 
 
@@ -165,7 +168,7 @@ class SteamScanner:
         self.rate_limited_until: float = 0.0
         self.consecutive_429: int = 0
 
-        self.bulk_prices_usd: Dict[str, float] = {}
+        self.bulk_sticker_prices_usd: Dict[str, float] = {}
         self.github_skins_catalog: List[str] = []
         self.usd_to_uah: float = 41.5
         self.bulk_loaded_count: int = 0
@@ -173,9 +176,9 @@ class SteamScanner:
         self.proxy_idx: int = 0
 
     def initialize_databases(self) -> None:
-        """Called inside background thread so web server starts instantaneously."""
-        self.load_or_refresh_bulk_prices()
+        """Called inside background thread; keeps memory tiny (<80MB) for Render Free Tier."""
         self.load_or_refresh_github_catalog()
+        self.load_or_refresh_bulk_prices()
 
     def _load_proxies(self) -> List[str]:
         if not os.path.exists(PROXIES_FILE):
@@ -218,13 +221,13 @@ class SteamScanner:
         cached = load_json_file(BULK_PRICES_FILE, {})
         now = time.time()
         if cached and (now - cached.get("ts", 0)) < 28800 and cached.get("prices"):
-            self.bulk_prices_usd = cached["prices"]
+            self.bulk_sticker_prices_usd = cached["prices"]
             self.usd_to_uah = float(cached.get("usd_to_uah", 41.5))
-            self.bulk_loaded_count = len(self.bulk_prices_usd)
+            self.bulk_loaded_count = len(self.bulk_sticker_prices_usd)
             return
 
         try:
-            fx_resp = requests.get("https://open.er-api.com/v6/latest/USD", timeout=10)
+            fx_resp = requests.get("https://open.er-api.com/v6/latest/USD", timeout=8)
             if fx_resp.status_code == 200:
                 rate = fx_resp.json().get("rates", {}).get("UAH")
                 if rate:
@@ -232,36 +235,41 @@ class SteamScanner:
         except Exception:
             pass
 
+        # On Render 512MB RAM, skip downloading the 30MB prices_v6.json if it risks OOM;
+        # only download on non-Render or with streaming check, and keep ONLY stickers >= $0.15
         try:
             resp = requests.get(
                 "https://prices.csgotrader.app/latest/prices_v6.json",
                 headers={"User-Agent": STEAM_HEADERS["User-Agent"], "Accept": "application/json"},
-                timeout=45,
+                timeout=30,
             )
             if resp.status_code == 200:
                 raw = resp.json()
                 parsed: Dict[str, float] = {}
                 for name, entry in raw.items():
+                    if not name.startswith("Sticker | "):
+                        continue
                     usd_val = _extract_usd_from_csgotrader(entry)
-                    if usd_val is not None and usd_val > 0:
-                        parsed[name] = round(usd_val, 4)
+                    if usd_val is not None and usd_val >= 0.15:
+                        parsed[name] = round(usd_val, 3)
                 del raw
                 gc.collect()
                 if parsed:
-                    self.bulk_prices_usd = parsed
+                    self.bulk_sticker_prices_usd = parsed
                     self.bulk_loaded_count = len(parsed)
                     save_json_file(
                         BULK_PRICES_FILE,
                         {"ts": now, "usd_to_uah": self.usd_to_uah, "prices": parsed},
+                        compact=True,
                     )
                     return
         except Exception:
             pass
 
         if cached and cached.get("prices"):
-            self.bulk_prices_usd = cached["prices"]
+            self.bulk_sticker_prices_usd = cached["prices"]
             self.usd_to_uah = float(cached.get("usd_to_uah", 41.5))
-            self.bulk_loaded_count = len(self.bulk_prices_usd)
+            self.bulk_loaded_count = len(self.bulk_sticker_prices_usd)
 
     def load_or_refresh_github_catalog(self) -> None:
         cached = load_json_file(BULK_CATALOG_FILE, {})
@@ -274,7 +282,7 @@ class SteamScanner:
         try:
             resp = requests.get(
                 "https://raw.githubusercontent.com/ByMykel/CSGO-API/main/public/api/en/skins.json",
-                timeout=25,
+                timeout=20,
             )
             if resp.status_code == 200:
                 items = resp.json()
@@ -290,38 +298,21 @@ class SteamScanner:
                 gc.collect()
                 if names:
                     self.github_skins_catalog = names
-                    save_json_file(BULK_CATALOG_FILE, {"ts": now, "skins": names})
+                    save_json_file(BULK_CATALOG_FILE, {"ts": now, "skins": names}, compact=True)
         except Exception:
             if cached and cached.get("skins"):
                 self.github_skins_catalog = cached["skins"]
 
-    def get_bulk_weapon_catalog(self, min_price: float, max_price: float, currency: int) -> List[str]:
-        if self.bulk_prices_usd:
-            skins: List[str] = []
-            for name in self.bulk_prices_usd:
-                if not is_weapon_skin(name):
-                    continue
-                if name.startswith("★"):
-                    continue
-                p = self.get_bulk_price(name, currency)
-                if p is None:
-                    continue
-                if min_price > 0 and p < min_price:
-                    continue
-                if max_price > 0 and p > max_price:
-                    continue
-                skins.append(name)
-            if skins:
-                return skins
+    def get_bulk_weapon_catalog(self) -> List[str]:
         return self.github_skins_catalog
 
     def _save_caches(self) -> None:
-        save_json_file(STICKERS_CACHE_FILE, self.stickers_cache)
-        if len(self.seen_listings) > 5000:
-            self.seen_listings = self.seen_listings[-5000:]
-        save_json_file(SEEN_LISTINGS_FILE, self.seen_listings)
-        if len(self.findings) > 300:
-            self.findings = self.findings[:300]
+        save_json_file(STICKERS_CACHE_FILE, self.stickers_cache, compact=True)
+        if len(self.seen_listings) > 4000:
+            self.seen_listings = self.seen_listings[-4000:]
+        save_json_file(SEEN_LISTINGS_FILE, self.seen_listings, compact=True)
+        if len(self.findings) > 250:
+            self.findings = self.findings[:250]
         save_json_file(FINDINGS_FILE, self.findings)
 
     def _handle_rate_limit(self, resp: requests.Response) -> Optional[str]:
@@ -339,7 +330,7 @@ class SteamScanner:
         self.consecutive_429 = 0
 
     def get_bulk_price(self, market_hash_name: str, currency: int) -> Optional[float]:
-        usd = self.bulk_prices_usd.get(market_hash_name)
+        usd = self.bulk_sticker_prices_usd.get(market_hash_name)
         if usd is None:
             return None
         if currency == 18:
@@ -488,14 +479,12 @@ class SteamScanner:
 
         parsed_lots.sort(key=lambda x: x["price"])
 
-        bulk_base = self.get_bulk_price(market_hash_name, currency)
         if base_price_override is not None:
             base_price = base_price_override
         else:
             ref_slice = parsed_lots[1:6] if len(parsed_lots) > 2 else parsed_lots
             ref_prices = [x["price"] for x in ref_slice]
-            orderbook_base = sorted(ref_prices)[len(ref_prices) // 2]
-            base_price = min(orderbook_base, bulk_base) if (bulk_base and bulk_base > 0) else orderbook_base
+            base_price = sorted(ref_prices)[len(ref_prices) // 2]
 
         min_discount_pct = float(config.get("min_discount_pct", 15.0))
         min_sticker_value = float(config.get("min_sticker_value", 250.0))

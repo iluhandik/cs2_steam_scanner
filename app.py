@@ -70,7 +70,7 @@ ensure_user_settings()
 
 scan_state: Dict[str, Any] = {
     "running": True,
-    "current_skin": "Завантаження бази цін...",
+    "current_skin": "Завантаження каталогу...",
     "scanned_count": 0,
     "catalog_offset": 0,
     "catalog_total": 0,
@@ -104,7 +104,7 @@ def _wait_if_rate_limited() -> bool:
 
 
 def background_scanner_loop() -> None:
-    scan_state["current_skin"] = "Завантаження бази цін і каталогу..."
+    scan_state["current_skin"] = "Завантаження бази наліпок і каталогу..."
     scanner.initialize_databases()
     scan_state["bulk_prices_count"] = scanner.bulk_loaded_count
 
@@ -135,11 +135,7 @@ def background_scanner_loop() -> None:
             continue
 
         if mode == "all_weapons":
-            currency = int(cfg.get("currency", 18))
-            min_p = float(cfg.get("min_skin_price", 0.0))
-            max_p = float(cfg.get("max_skin_price", 0.0))
-
-            bulk_catalog = scanner.get_bulk_weapon_catalog(min_p, max_p, currency)
+            bulk_catalog = scanner.get_bulk_weapon_catalog()
             if not bulk_catalog:
                 bulk_catalog = cfg.get("skins", [])
 
