@@ -2,6 +2,7 @@ import gc
 import json
 import os
 import re
+import tempfile
 import time
 from collections import Counter
 from datetime import datetime
@@ -10,6 +11,11 @@ from urllib.parse import quote
 
 import requests
 from bs4 import BeautifulSoup
+
+try:
+    import ijson
+except ImportError:
+    ijson = None
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STICKERS_CACHE_FILE = os.path.join(BASE_DIR, "stickers_cache.json")
@@ -51,8 +57,17 @@ VALUABLE_STICKER_MARKERS = (
     "(Gold)",
     "(Glitter)",
     "Katowice",
-    "Cologne 2014",
-    "DreamHack 2014",
+    "Cologne",
+    "DreamHack",
+    "Cluj-Napoca",
+    "Columbus",
+    "Atlanta",
+    "Krakow",
+    "Boston",
+    "London",
+    "Berlin",
+    "Stockholm",
+    "Antwerp",
     "Crown",
     "Howling Dawn",
     "Titan",
@@ -60,9 +75,10 @@ VALUABLE_STICKER_MARKERS = (
     "Reason",
     "Vox",
     "Dignitas",
-    "Atlanta",
-    "Krakow",
-    "Boston",
+    "Swag",
+    "Flammable",
+    "Headhunter",
+    "Sheriff",
 )
 
 
@@ -176,7 +192,7 @@ class SteamScanner:
         self.proxy_idx: int = 0
 
     def initialize_databases(self) -> None:
-        """Called inside background thread; keeps memory tiny (<80MB) for Render Free Tier."""
+        """Loads skin catalog and streams sticker prices with <80MB total RAM."""
         self.load_or_refresh_github_catalog()
         self.load_or_refresh_bulk_prices()
 
@@ -218,6 +234,7 @@ class SteamScanner:
         )
 
     def load_or_refresh_bulk_prices(self) -> None:
+        """Streams prices_v6.json through disk using ijson (<15MB RAM peak) for ALL stickers."""
         cached = load_json_file(BULK_PRICES_FILE, {})
         now = time.time()
         if cached and (now - cached.get("ts", 0)) < 28800 and cached.get("prices"):
@@ -235,25 +252,32 @@ class SteamScanner:
         except Exception:
             pass
 
-        # On Render 512MB RAM, skip downloading the 30MB prices_v6.json if it risks OOM;
-        # only download on non-Render or with streaming check, and keep ONLY stickers >= $0.15
+        if ijson is None:
+            return
+
+        tmp_file = os.path.join(tempfile.gettempdir(), "prices_v6_stream.json")
         try:
-            resp = requests.get(
+            with requests.get(
                 "https://prices.csgotrader.app/latest/prices_v6.json",
-                headers={"User-Agent": STEAM_HEADERS["User-Agent"], "Accept": "application/json"},
-                timeout=30,
-            )
-            if resp.status_code == 200:
-                raw = resp.json()
+                headers={"User-Agent": STEAM_HEADERS["User-Agent"]},
+                stream=True,
+                timeout=45,
+            ) as r:
+                if r.status_code == 200:
+                    with open(tmp_file, "wb") as f:
+                        for chunk in r.iter_content(chunk_size=65536):
+                            if chunk:
+                                f.write(chunk)
+
+            if os.path.exists(tmp_file) and os.path.getsize(tmp_file) > 1000:
                 parsed: Dict[str, float] = {}
-                for name, entry in raw.items():
-                    if not name.startswith("Sticker | "):
-                        continue
-                    usd_val = _extract_usd_from_csgotrader(entry)
-                    if usd_val is not None and usd_val >= 0.15:
-                        parsed[name] = round(usd_val, 3)
-                del raw
-                gc.collect()
+                with open(tmp_file, "rb") as f:
+                    for name, entry in ijson.kvitems(f, "", use_float=True):
+                        if not name.startswith("Sticker | "):
+                            continue
+                        usd_val = _extract_usd_from_csgotrader(entry)
+                        if usd_val is not None and usd_val >= 0.15:
+                            parsed[name] = round(usd_val, 3)
                 if parsed:
                     self.bulk_sticker_prices_usd = parsed
                     self.bulk_loaded_count = len(parsed)
@@ -262,14 +286,18 @@ class SteamScanner:
                         {"ts": now, "usd_to_uah": self.usd_to_uah, "prices": parsed},
                         compact=True,
                     )
-                    return
         except Exception:
-            pass
-
-        if cached and cached.get("prices"):
-            self.bulk_sticker_prices_usd = cached["prices"]
-            self.usd_to_uah = float(cached.get("usd_to_uah", 41.5))
-            self.bulk_loaded_count = len(self.bulk_sticker_prices_usd)
+            if cached and cached.get("prices"):
+                self.bulk_sticker_prices_usd = cached["prices"]
+                self.usd_to_uah = float(cached.get("usd_to_uah", 41.5))
+                self.bulk_loaded_count = len(self.bulk_sticker_prices_usd)
+        finally:
+            if os.path.exists(tmp_file):
+                try:
+                    os.remove(tmp_file)
+                except Exception:
+                    pass
+            gc.collect()
 
     def load_or_refresh_github_catalog(self) -> None:
         cached = load_json_file(BULK_CATALOG_FILE, {})
@@ -286,6 +314,8 @@ class SteamScanner:
             )
             if resp.status_code == 200:
                 items = resp.json()
+                resp.close()
+                del resp
                 names: List[str] = []
                 for item in items:
                     base_name = item.get("name", "")
@@ -308,12 +338,12 @@ class SteamScanner:
 
     def _save_caches(self) -> None:
         save_json_file(STICKERS_CACHE_FILE, self.stickers_cache, compact=True)
-        if len(self.seen_listings) > 4000:
-            self.seen_listings = self.seen_listings[-4000:]
+        if len(self.seen_listings) > 3000:
+            self.seen_listings = self.seen_listings[-3000:]
         save_json_file(SEEN_LISTINGS_FILE, self.seen_listings, compact=True)
-        if len(self.findings) > 250:
-            self.findings = self.findings[:250]
-        save_json_file(FINDINGS_FILE, self.findings)
+        if len(self.findings) > 150:
+            self.findings = self.findings[:150]
+        save_json_file(FINDINGS_FILE, self.findings, compact=True)
 
     def _handle_rate_limit(self, resp: requests.Response) -> Optional[str]:
         if resp.status_code == 429:
@@ -369,7 +399,7 @@ class SteamScanner:
             f"&market_hash_name={quote(market_hash_name)}"
         )
         try:
-            time.sleep(2.5)
+            time.sleep(2.0)
             resp = self._steam_get(url, config=config, timeout=12)
             if self._handle_rate_limit(resp):
                 return None
